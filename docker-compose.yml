@@ -1,0 +1,61 @@
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.13.0
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    ports:
+      - "9200:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  elastic-mcp:
+    image: docker.elastic.co/mcp/elasticsearch
+    command: ["http", "--sse", "--address", "0.0.0.0:3001", "--container-mode"]
+    ports:
+      - "3001:3001"
+    environment:
+      - ES_URL=http://elasticsearch:9200
+      - ES_API_KEY=
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      # Local dev uses your Gemini API key (AI Studio). To use Vertex AI instead,
+      # set GOOGLE_GENAI_USE_VERTEXAI=true + GOOGLE_CLOUD_PROJECT in .env and mount
+      # a service-account key (see README).
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - GOOGLE_GENAI_USE_VERTEXAI=${GOOGLE_GENAI_USE_VERTEXAI:-false}
+      - GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT:-}
+      - GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-us-central1}
+      - ES_URL=http://elasticsearch:9200
+      - ELASTIC_MCP_URL=http://elastic-mcp:3001/mcp
+      - ES_INTERNAL_HOST=elasticsearch
+    volumes:
+      - ./frontend:/app/frontend
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      elastic-mcp:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  es_data:
